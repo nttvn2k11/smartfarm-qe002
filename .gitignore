@@ -1,9 +1,6 @@
 # Firmware artifact — build lại từ source, không commit binary
 /firmware.bin
 
-# PlatformIO build artifacts & downloaded libs
-.pio/
-
 # Local secrets — KHÔNG commit credential/token thật
 src/core/config.local.h
 src/config.local.h
