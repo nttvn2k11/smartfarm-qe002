@@ -7,7 +7,9 @@
 static bool sConnected = false;
 static char sBroker[64] = "";
 static uint16_t sPort = 1883;
+#ifndef SMARTFARM_TEST_HOOKS
 static unsigned long sLastConnectAttempt = 0;
+#endif
 static unsigned long sBackoffMs = 1000;
 
 #ifndef SMARTFARM_TEST_HOOKS

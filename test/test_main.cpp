@@ -339,6 +339,9 @@ static void testPumpHysteresis() {
   sys.gWater = 900;
   sys.gSoil = 300;
   controlPump();
+  // Soft-start: relay chưa bật ngay, cần chạy softStartUpdate() sau 500ms
+  mockAdvance(500);
+  softStartUpdate();
   CHECK(sys.relayState);
   checkRelayPin(true);
   sys.gSoil = 500;                 // giữa các ngưỡng: không đổi
@@ -375,6 +378,55 @@ static void testPumpLowWaterSafety() {
   sys.gWater = 100;
   controlPump();
   CHECK(!sys.relayState);
+}
+
+// T7: cảm biến đất hỏng → bơm phải tắt (fail-safe), kể cả ở chế độ thủ công
+static void testPumpSoilSensorUnhealthySafety() {
+  printf("T7  pump: soil sensor unhealthy fail-safe\n");
+  resetState();
+  sys.pumpAuto = false;
+  setRelay(true);
+  CHECK(sys.relayState);
+  sys.soilHealthy = false;
+  sys.gWater = 900;
+  controlPump();
+  CHECK(!sys.relayState);
+
+  // Ở chế độ tự động: bơm đang chạy, cảm biến đất hỏng → tắt bơm
+  resetState();
+  sys.pumpAuto = true;
+  sys.gSoil = 100;
+  sys.gWater = 900;
+  sys.soilHealthy = true;
+  controlPump();
+  mockAdvance(500);
+  softStartUpdate();
+  CHECK(sys.relayState);
+  sys.soilHealthy = false;
+  controlPump();
+  CHECK(!sys.relayState);
+}
+
+// T8: cảm biến nhiệt hỏng → quạt phải tắt (fail-safe), kể cả ở chế độ thủ công
+static void testFanTempSensorUnhealthySafety() {
+  printf("T8  fan: temp sensor unhealthy fail-safe\n");
+  resetState();
+  sys.fanAuto = false;
+  setFan(true);
+  CHECK(sys.fanState);
+  sys.sensorHealthyTemp = false;
+  controlFan();
+  CHECK(!sys.fanState);
+
+  // Ở chế độ tự động: quạt đang bật, cảm biến nhiệt hỏng → tắt quạt
+  resetState();
+  sys.fanAuto = true;
+  sys.gTemp = 35;
+  controlFan();
+  CHECK(sys.fanState);
+  sys.sensorHealthyTemp = false;
+  controlFan();
+  CHECK(!sys.fanState);
 }
 
 // T5: trễ bật/tắt quạt theo nhiệt độ
@@ -718,6 +770,8 @@ static void testSettingsNonFiniteFallback() {
   // Điều khiển phải chạy lại bình thường với các giá trị đã sửa
   sys.gWater = 900; sys.gSoil = 100;
   controlPump();
+  mockAdvance(500);
+  softStartUpdate();
   CHECK(sys.relayState);
   setRelay(false);
   resetState();
@@ -784,10 +838,10 @@ static void testBoundaries() {
   resetState();
   sys.gWater = 900;
   sys.gSoil = 400; controlPump(); CHECK(!sys.relayState);            // == low: không khởi động
-  sys.gSoil = 399; controlPump(); CHECK(sys.relayState);             // < low: khởi động
+  sys.gSoil = 399; controlPump(); mockAdvance(500); softStartUpdate(); CHECK(sys.relayState);   // < low: khởi động
   sys.gSoil = 700; controlPump(); CHECK(sys.relayState);             // == high: vẫn bật
   sys.gSoil = 701; controlPump(); CHECK(!sys.relayState);            // > high: dừng
-  sys.gWater = 200; sys.gSoil = 399; controlPump(); CHECK(sys.relayState);  // == waterLow: được phép
+  sys.gWater = 200; sys.gSoil = 399; controlPump(); mockAdvance(500); softStartUpdate(); CHECK(sys.relayState);  // == waterLow: được phép
   sys.gWater = 199; controlPump(); CHECK(!sys.relayState);           // < waterLow: bị chặn
 
   // Quạt: nghiêm ngặt > / <
@@ -1425,7 +1479,9 @@ static const ApiKey API_KEYS[] = {
   {"pir", 'b'}, {"touch", 'b'}, {"relay", 'b'}, {"fan", 'b'}, {"led", 'b'}, {"breathe", 'b'},
   {"windmill", 'b'}, {"feed", 'b'}, {"demo", 'b'}, {"demoStep", 's'},
   {"pumpAuto", 'b'}, {"lightAuto", 'b'}, {"rgbAuto", 'b'}, {"fanAuto", 'b'}, {"breatheAuto", 'b'},
-  {"nonce", 'n'}
+  {"nonce", 'n'},
+  {"anomalyTemp", 'n'}, {"anomalyHum", 'n'},
+  {"sensorHealthyTemp", 'b'}, {"sensorHealthyHum", 'b'}
 };
 static const int API_KEY_COUNT = (int)(sizeof(API_KEYS) / sizeof(API_KEYS[0]));
 
@@ -1489,6 +1545,11 @@ static bool validateApiResponse(std::string &err) {
   if (boolOf(pairs, "fanAuto") != sys.fanAuto) { err = "fanAuto mismatch"; return false; }
   if (boolOf(pairs, "breatheAuto") != sys.breatheAuto) { err = "breatheAuto mismatch"; return false; }
 
+  if (fabs(numOf(pairs, "anomalyTemp") - sys.anomalyTemp) > 0.06) { err = "anomalyTemp mismatch"; return false; }
+  if (fabs(numOf(pairs, "anomalyHum") - sys.anomalyHum) > 0.06) { err = "anomalyHum mismatch"; return false; }
+  if (boolOf(pairs, "sensorHealthyTemp") != sys.sensorHealthyTemp) { err = "sensorHealthyTemp mismatch"; return false; }
+  if (boolOf(pairs, "sensorHealthyHum") != sys.sensorHealthyHum) { err = "sensorHealthyHum mismatch"; return false; }
+
   const JsonPair *ds = findPair(pairs, "demoStep");
   const char *expectedStep = demoRunning() ? demoStepName() : "";
   if (ds->raw != expectedStep) { err = "demoStep mismatch"; return false; }
@@ -1498,7 +1559,7 @@ static bool validateApiResponse(std::string &err) {
 
 // D5: JSON contract nghiêm ngặt của /api
 static void testApiJsonContract() {
-  printf("D5  api: strict JSON contract (21 keys)\n");
+  printf("D5  api: strict JSON contract (25 keys)\n");
 #if API_JSON_IS_TINY
   CHECK_EQ(invoke("/api"), 500);                 // buffer JSON nhỏ -> báo lỗi
   CHECK(has(mockServerLastBody(), "too large"));
@@ -1510,6 +1571,8 @@ static void testApiJsonContract() {
   sys.gTemp = 26.5f; sys.gHum = 61.2f;
   sys.gLight = 800; sys.gSoil = 650; sys.gWater = 900;
   sys.gPir = true; sys.gTouch = false;
+  sys.anomalyTemp = 0.5f; sys.anomalyHum = -0.3f;
+  sys.sensorHealthyTemp = true; sys.sensorHealthyHum = true;
   invoke("/api");
   if (!validateApiResponse(err)) printf("  FAIL: %s\n", err.c_str());
   CHECK(err.empty());
@@ -1843,7 +1906,7 @@ static void testSettingsRangeClamp() {
 
   loadSettings();
   CHECK_NEAR(sys.soilThresholdLow, 4095.0f, 0.01);
-  CHECK_NEAR(sys.soilThresholdHigh, 0.0f, 0.01);
+  CHECK_NEAR(sys.soilThresholdHigh, 4095.0f, 0.01);   // cross-validate: high > low
   CHECK_NEAR(sys.waterThresholdLow, 4095.0f, 0.01);
   CHECK_EQ(sys.lightThreshold, 4095);
   CHECK_NEAR(sys.tempThresholdHigh, 60.0f, 0.01);
@@ -1894,6 +1957,8 @@ static void testSerialEdges() {
   resetState();
   sys.gWater = 900; sys.gSoil = 100; sys.pumpAuto = true;
   controlPump();
+  mockAdvance(500);
+  softStartUpdate();
   CHECK(sys.relayState);
   mockSerialClear();
   mockSerialPush("3");
@@ -2689,6 +2754,8 @@ static void testThresholdNonFinite() {
   sys.soilThresholdLow = 400; sys.soilThresholdHigh = 700;
   sys.gWater = 900; sys.gSoil = 100; sys.pumpAuto = true;
   controlPump();
+  mockAdvance(500);
+  softStartUpdate();
   CHECK(sys.relayState);
   setRelay(false);
   resetState();
@@ -2940,7 +3007,7 @@ static void testDefensiveBranches() {
   CHECK_NEAR(sys.soilThresholdHigh, 4095.0, 0.01);
   CHECK_NEAR(sys.waterThresholdLow, 0.0, 0.01);
   CHECK_EQ(sys.lightThreshold, 0);
-  CHECK_NEAR(sys.tempThresholdHigh, 0.0, 0.01);
+  CHECK_NEAR(sys.tempThresholdHigh, 60.0, 0.01);     // cross-validate: high > low
   CHECK_NEAR(sys.tempThresholdLow, 60.0, 0.01);
 
   // Ngưỡng vượt trần cũng phải bị clamp về 4095
@@ -3126,7 +3193,9 @@ int main() {
   RUN_TEST(testDhtFailover);
   RUN_TEST(testPumpHysteresis);
   RUN_TEST(testPumpLowWaterSafety);
+  RUN_TEST(testPumpSoilSensorUnhealthySafety);
   RUN_TEST(testFanHysteresis);
+  RUN_TEST(testFanTempSensorUnhealthySafety);
   RUN_TEST(testLightPirAlerts);
   RUN_TEST(testBreatheAndLedModes);
   RUN_TEST(testTouchToggle);

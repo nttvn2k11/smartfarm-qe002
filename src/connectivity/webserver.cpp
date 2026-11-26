@@ -417,7 +417,9 @@ static int buildApiJson(char* buf, size_t cap) {
            "\"weather\":%d,\"pir\":%s,\"touch\":%s,\"relay\":%s,\"fan\":%s,"
            "\"led\":%s,\"breathe\":%s,\"windmill\":%s,\"feed\":%s,\"demo\":%s,"
            "\"demoStep\":\"%s\",\"pumpAuto\":%s,\"lightAuto\":%s,\"rgbAuto\":%s,"
-           "\"fanAuto\":%s,\"breatheAuto\":%s,\"nonce\":%u}",
+           "\"fanAuto\":%s,\"breatheAuto\":%s,\"nonce\":%u,"
+           "\"anomalyTemp\":%.1f,\"anomalyHum\":%.1f,"
+           "\"sensorHealthyTemp\":%s,\"sensorHealthyHum\":%s}",
            (double)sys.gTemp, (double)sys.gHum, (int)sys.gLight, (int)sys.gSoil, (int)sys.gWater,
            (int)weatherStatus(),
            sys.gPir ? "true" : "false", sys.gTouch ? "true" : "false",
@@ -429,7 +431,9 @@ static int buildApiJson(char* buf, size_t cap) {
            sys.pumpAuto ? "true" : "false", sys.lightAuto ? "true" : "false",
            sys.rgbAuto ? "true" : "false", sys.fanAuto ? "true" : "false",
            sys.breatheAuto ? "true" : "false",
-           (unsigned)(sys.gLastNonce == 0xFFFFFFFFul ? 1ul : sys.gLastNonce + 1));  // tránh trả nonce 0 (luôn bị từ chối)
+           (unsigned)(sys.gLastNonce == 0xFFFFFFFFul ? 1ul : sys.gLastNonce + 1),  // tránh trả nonce 0 (luôn bị từ chối)
+           (double)sys.anomalyTemp, (double)sys.anomalyHum,
+           sys.sensorHealthyTemp ? "true" : "false", sys.sensorHealthyHum ? "true" : "false");
 }
 
 #ifdef SMARTFARM_TEST_HOOKS

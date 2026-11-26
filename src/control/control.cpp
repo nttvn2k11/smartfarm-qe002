@@ -5,6 +5,7 @@
 #include "../core/settings.h"
 #include "control.h"
 #include "../hal/hal.h"
+#include "softstart.h"
 
 // ── Hằng số điều khiển (đặt tên rõ ràng thay vì "số ma thuật") ──
 static constexpr int LIGHT_HYSTERESIS = 50;   // biên dead-band quanh ngưỡng ánh sáng
@@ -25,21 +26,27 @@ void controlPump() {
   const int waterLow = (int)sys.waterThresholdLow;
   if (!sys.waterHealthy) {
     // ADC nước hỏng: không biết mực nước — failsafe tắt bơm
-    if (sys.relayState) {
-      setRelay(false);
+    if (sys.relayState || softStartIsActive()) {
+      softStartPump(false);   // tắt ngay, xóa trạng thái soft-start
       LOG_ERROR_CODE(201, "Water sensor unhealthy, pump OFF");
     }
     return;
   }
   if (sys.gWater < waterLow) {
-    if (sys.relayState) {
-      setRelay(false);
+    if (sys.relayState || softStartIsActive()) {
+      softStartPump(false);
       LOG_ERROR_CODE(201, "Low water, pump OFF");
     }
     return;
   }
 
-  if (!sys.soilHealthy) return;   // kênh đất hỏng thì không quyết được khô/ướt
+  if (!sys.soilHealthy) {   // kênh đất hỏng → failsafe: không biết đất khô/ẩm thì không tưới
+    if (sys.relayState || softStartIsActive()) {
+      softStartPump(false);
+      LOG_ERROR_CODE(201, "Soil sensor unhealthy, pump OFF");
+    }
+    return;
+  }
   if (!sys.pumpAuto) return;
 
   const float soilLow = sys.soilThresholdLow;
@@ -48,9 +55,10 @@ void controlPump() {
   if (soilHigh <= soilLow) return;
 
   // Hysteresis: bật khi dưới ngưỡng thấp, tắt khi trên ngưỡng cao
-  if (sys.gSoil < (int)soilLow && !sys.relayState) {
-    setRelay(true);
-    LOG_INFO("Soil dry, pump ON [202]");
+  // Bật qua soft-start để tránh dòng đột ngột khi khởi động bơm.
+  if (sys.gSoil < (int)soilLow && !sys.relayState && !softStartIsActive()) {
+    softStartPump(true);
+    LOG_INFO("Soil dry, pump soft-start ON [202]");
   } else if (sys.gSoil > (int)soilHigh && sys.relayState) {
     setRelay(false);
     LOG_INFO("Soil wet, pump OFF [203]");
@@ -69,8 +77,14 @@ void controlFan() {
     return;
   }
 
+  if (!sys.sensorHealthyTemp) {   // cảm biến nhiệt hỏng → failsafe: không biết nhiệt độ thì không quạt
+    if (sys.fanState) {
+      setFan(false);
+      LOG_ERROR_CODE(201, "Temp sensor unhealthy, fan OFF");
+    }
+    return;
+  }
   if (!sys.fanAuto) return;
-  if (!sys.sensorHealthyTemp) return;   // quạt chỉ cần kênh nhiệt, không chặn bởi đất/nước
 
   const float tempHigh = sys.tempThresholdHigh;
   const float tempLow = sys.tempThresholdLow;

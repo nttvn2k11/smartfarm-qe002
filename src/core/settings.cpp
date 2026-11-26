@@ -108,6 +108,16 @@ void loadSettings() {
   sys.powerSave         = preferences.getBool("powerSave", false);
   sys.sleepSeconds      = constrain(preferences.getInt("sleepSec", DEFAULT_SLEEP_SECONDS), 1, 86400);
 
+  // Kiểm tra chéo ngưỡng sau khi clamp từng trường: flash hỏng có thể để
+  // soilHigh <= soilLow hoặc tempHigh <= tempLow, lúc đó controlPump()/controlFan()
+  // sẽ trả về ngay → bơm/quạt vĩnh viễn không chạy. Tự sửa giống handler /threshold.
+  if (sys.soilThresholdHigh <= sys.soilThresholdLow) {
+    sys.soilThresholdHigh = constrain(sys.soilThresholdLow + 50.0f, 0.0f, 4095.0f);
+  }
+  if (sys.tempThresholdHigh <= sys.tempThresholdLow) {
+    sys.tempThresholdHigh = constrain(sys.tempThresholdLow + 1.0f, 0.0f, 60.0f);
+  }
+
   // WiFi credentials: ưu tiên giá trị đã lưu, fallback về giá trị compile-time.
   // Lưu ý bảo mật: NVS trên ESP32 mặc định không mã hóa. Ở bản production
   // khuyến nghị bật Flash Encryption (CONFIG_SECURE_FLASH_CRYPT) để wifiPass

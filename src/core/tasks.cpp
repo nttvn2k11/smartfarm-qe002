@@ -97,8 +97,8 @@ void powerTaskFn(void*) {
     // Power save: sau cửa sổ thức 30s, vào deep sleep theo sleepSeconds,
     // tỉnh bằng timer + chân touch/PIR. Logic này trước nằm trong loop()
     // nhưng task riêng là nơi đúng (loop vừa bận web/serial).
-    unsigned long now = millis();
 #ifndef SMARTFARM_TEST_HOOKS
+    unsigned long now = millis();
     if (sys.powerSave && !demoRunning() && !sDebugMode && now >= 30000UL) {
       esp_sleep_enable_timer_wakeup((uint64_t)sys.sleepSeconds * 1000000ULL);
       esp_sleep_enable_ext1_wakeup((1ULL << TOUCH_PIN) | (1ULL << PIR_PIN), ESP_EXT1_WAKEUP_ANY_HIGH);
